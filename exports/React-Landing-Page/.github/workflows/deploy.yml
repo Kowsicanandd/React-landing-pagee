@@ -1,0 +1,71 @@
+
+name: Deploy to AWS EC2
+
+on:
+  push:
+    branches: [ main ]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build React application
+        run: npm run build
+
+      - name: Set up SSH Key
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.EC2_SSH_KEY }}
+
+      - name: Configure SSH
+        env:
+          HOST: ${{ vars.EC2_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          ssh-keyscan -H "$HOST" >> ~/.ssh/known_hosts
+
+      - name: Deploy React application to EC2
+        env:
+          HOST: ${{ vars.EC2_HOST }}
+          USER: ${{ secrets.EC2_USER }}
+        run: |
+          set -e
+
+          ssh $USER@$HOST "mkdir -p ~/react-build"
+
+          tar -czf - -C build . | ssh $USER@$HOST \
+            "tar -xzf - -C ~/react-build"
+
+          ssh $USER@$HOST << 'EOF'
+            set -e
+
+            sudo find /var/www/react-landing-page -mindepth 1 -delete
+
+            sudo cp -a ~/react-build/. /var/www/react-landing-page/
+
+            sudo nginx -t
+
+            sudo systemctl reload nginx
+
+            echo "React application deployed successfully!"
+          EOF
+
+      - name: Display Live Website URL
+        env:
+          HOST: ${{ vars.EC2_HOST }}
+        run: |
+          echo "Deployment completed successfully!"
+          echo "Live Website: http://$HOST"
